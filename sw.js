@@ -1,5 +1,5 @@
 // Offline cache for the app shell. Bump VERSION when files change.
-const VERSION = "pixelator-v2";
+const VERSION = "pixelator-v3";
 const FILES = [
   "./",
   "index.html",
