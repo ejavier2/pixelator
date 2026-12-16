@@ -168,7 +168,9 @@
 
   let gl, blurProg, finalProg, quad, maxTex = 4096;
   let preview = null;   // { tex, w, h, fboA, fboB }
-  let fullCanvas = null; // 2D canvas with the full-size (capped) image
+  let fullCanvas = null; // 2D canvas with the working image (cropped, full size)
+  let originalCanvas = null; // the image as loaded, before cropping
+  let crop = { x: 0, y: 0, w: 1, h: 1 }; // applied crop, as fractions of the original
   let fileName = "image";
   let showOriginal = false;
 
@@ -323,24 +325,15 @@
       const img = new Image();
       img.src = url;
       await img.decode();
-      fullCanvas = fitCanvas(img, maxTex);
-      const isPhone = matchMedia("(pointer: coarse)").matches;
-      const prevCanvas = fitCanvas(fullCanvas, Math.min(isPhone ? 1280 : 1800, maxTex));
-      freeTarget(preview);
-      preview = makeTarget(prevCanvas, prevCanvas.width, prevCanvas.height);
+      if (cropping) endCrop(false);
+      originalCanvas = fitCanvas(img, maxTex);
+      crop = { x: 0, y: 0, w: 1, h: 1 };
       fileName = (file.name || "image").replace(/\.[^.]+$/, "") || "image";
-
-      // Slider ranges follow the image size.
-      const long = Math.max(fullCanvas.width, fullCanvas.height);
-      setMax("pixel", Math.max(16, Math.round(long / 6)));
-      setMax("blur", Math.max(20, Math.round(long / 25)));
-
+      applyWorkingImage();
       dropHint.hidden = true;
       canvas.hidden = false;
       info.hidden = false;
-      info.textContent = `${fullCanvas.width} × ${fullCanvas.height}`;
-      [compareBtn, resetBtn, exportBtn].forEach((b) => (b.disabled = false));
-      requestRender();
+      [cropBtn, compareBtn, resetBtn, exportBtn].forEach((b) => (b.disabled = false));
     } catch (err) {
       console.error(err);
       toast("Couldn't open that image.");
@@ -348,6 +341,171 @@
       URL.revokeObjectURL(url);
     }
   }
+
+  // Build the working image from the original + crop, and refresh the preview.
+  function applyWorkingImage() {
+    const W = originalCanvas.width, H = originalCanvas.height;
+    const sx = Math.round(crop.x * W), sy = Math.round(crop.y * H);
+    const sw = Math.max(1, Math.min(W - sx, Math.round(crop.w * W)));
+    const sh = Math.max(1, Math.min(H - sy, Math.round(crop.h * H)));
+    if (sx === 0 && sy === 0 && sw === W && sh === H) {
+      fullCanvas = originalCanvas;
+    } else {
+      fullCanvas = document.createElement("canvas");
+      fullCanvas.width = sw; fullCanvas.height = sh;
+      fullCanvas.getContext("2d").drawImage(originalCanvas, sx, sy, sw, sh, 0, 0, sw, sh);
+    }
+    const isPhone = matchMedia("(pointer: coarse)").matches;
+    const prevCanvas = fitCanvas(fullCanvas, Math.min(isPhone ? 1280 : 1800, maxTex));
+    freeTarget(preview);
+    preview = makeTarget(prevCanvas, prevCanvas.width, prevCanvas.height);
+    // Slider ranges follow the image size.
+    const long = Math.max(fullCanvas.width, fullCanvas.height);
+    setMax("pixel", Math.max(16, Math.round(long / 6)));
+    setMax("blur", Math.max(20, Math.round(long / 25)));
+    info.textContent = `${fullCanvas.width} × ${fullCanvas.height}`;
+    requestRender();
+  }
+
+  // ---------- Crop ----------
+  const cropBtn = $("cropBtn"), cropWrap = $("cropWrap"), cropCanvas = $("cropCanvas"), cropBox = $("cropBox");
+  const cropBar = $("cropBar"), aspectSel = $("aspectSel"), cropSize = $("cropSize");
+  let cropping = false;
+  let box = null; // selection being edited, fractions of the original
+  let drag = null;
+
+  function aspect() {
+    const v = aspectSel.value;
+    if (v === "orig") return originalCanvas.width / originalCanvas.height;
+    return +v || 0;
+  }
+
+  function startCrop() {
+    if (!originalCanvas || cropping) return;
+    cropping = true;
+    const pc = fitCanvas(originalCanvas, 1600);
+    cropCanvas.width = pc.width; cropCanvas.height = pc.height;
+    cropCanvas.getContext("2d").drawImage(pc, 0, 0);
+    box = { ...crop };
+    canvas.hidden = true; info.hidden = true;
+    cropWrap.hidden = false; cropBar.hidden = false;
+    stage.classList.add("cropping");
+    [cropBtn, compareBtn, resetBtn, exportBtn].forEach((b) => (b.disabled = true));
+    drawBox();
+  }
+
+  function endCrop(apply) {
+    if (!cropping) return;
+    cropping = false;
+    cropWrap.hidden = true; cropBar.hidden = true;
+    stage.classList.remove("cropping");
+    canvas.hidden = false; info.hidden = false;
+    [cropBtn, compareBtn, resetBtn, exportBtn].forEach((b) => (b.disabled = false));
+    if (apply) {
+      crop = { ...box };
+      applyWorkingImage();
+      toast(crop.w === 1 && crop.h === 1 ? "Showing the full image" : "Cropped");
+    }
+  }
+
+  const cropShade = $("cropShade");
+  function drawBox() {
+    for (const el of [cropBox, cropShade]) {
+      el.style.left = box.x * 100 + "%";
+      el.style.top = box.y * 100 + "%";
+      el.style.width = box.w * 100 + "%";
+      el.style.height = box.h * 100 + "%";
+    }
+    const W = originalCanvas.width, H = originalCanvas.height;
+    cropSize.textContent = `${Math.max(1, Math.round(box.w * W))} × ${Math.max(1, Math.round(box.h * H))}`;
+  }
+
+  // Largest centered box with the chosen ratio (90% of the image).
+  function fitAspect() {
+    const r = aspect();
+    if (!r) return;
+    const W = originalCanvas.width, H = originalCanvas.height;
+    let w = W * 0.9, h = w / r;
+    if (h > H * 0.9) { h = H * 0.9; w = h * r; }
+    box = { x: (W - w) / 2 / W, y: (H - h) / 2 / H, w: w / W, h: h / H };
+    drawBox();
+  }
+
+  // Work in display pixels during a drag; store fractions.
+  function pointerPos(e) {
+    const r = cropCanvas.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top, dw: r.width, dh: r.height };
+  }
+
+  cropWrap.addEventListener("pointerdown", (e) => {
+    if (!cropping) return;
+    e.preventDefault();
+    const p = pointerPos(e);
+    const s = { x: box.x * p.dw, y: box.y * p.dh, w: box.w * p.dw, h: box.h * p.dh };
+    const handle = e.target.dataset && e.target.dataset.h;
+    let mode = "new";
+    if (handle) mode = handle;
+    else if (e.target === cropBox || e.target.parentNode === cropBox) mode = "move";
+    drag = { mode, s, p0: p, id: e.pointerId };
+    cropWrap.setPointerCapture(e.pointerId);
+  });
+
+  cropWrap.addEventListener("pointermove", (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const p = pointerPos(e), { dw, dh } = p, s = drag.s;
+    const min = Math.min(20, dw / 4, dh / 4);
+    const r = aspect() ? aspect() * (originalCanvas.height / originalCanvas.width) * (dw / dh) : 0; // ratio in display px
+    const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+    let L, T, R, B;
+    if (drag.mode === "move") {
+      L = clamp(s.x + p.x - drag.p0.x, 0, dw - s.w); T = clamp(s.y + p.y - drag.p0.y, 0, dh - s.h);
+      R = L + s.w; B = T + s.h;
+    } else if (drag.mode === "new") {
+      const ax = clamp(drag.p0.x, 0, dw), ay = clamp(drag.p0.y, 0, dh);
+      const px = clamp(p.x, 0, dw), py = clamp(p.y, 0, dh);
+      let w = Math.abs(px - ax), h = Math.abs(py - ay);
+      if (r) h = w / r;
+      L = px < ax ? ax - w : ax; R = L + w;
+      T = py < ay ? ay - h : ay; B = T + h;
+      if (w < 3) return;
+    } else {
+      const d = drag.mode;
+      L = s.x; T = s.y; R = s.x + s.w; B = s.y + s.h;
+      if (d.includes("w")) L = clamp(p.x, 0, R - min);
+      if (d.includes("e")) R = clamp(p.x, L + min, dw);
+      if (d.includes("n")) T = clamp(p.y, 0, B - min);
+      if (d.includes("s")) B = clamp(p.y, T + min, dh);
+      if (r) {
+        let w = R - L, h = B - T;
+        if (d === "n" || d === "s") {
+          w = h * r; const cx = s.x + s.w / 2; L = cx - w / 2; R = cx + w / 2;
+        } else if (d === "e" || d === "w") {
+          h = w / r; const cy = s.y + s.h / 2; T = cy - h / 2; B = cy + h / 2;
+        } else {
+          h = w / r;
+          if (d.includes("n")) T = B - h; else B = T + h;
+        }
+      }
+    }
+    const eps = 0.5;
+    if (L < -eps || T < -eps || R > dw + eps || B > dh + eps) return; // keep the last valid box
+    box = {
+      x: Math.max(0, L / dw), y: Math.max(0, T / dh),
+      w: Math.min(1, (R - L) / dw), h: Math.min(1, (B - T) / dh),
+    };
+    box.w = Math.min(box.w, 1 - box.x); box.h = Math.min(box.h, 1 - box.y);
+    drawBox();
+  });
+
+  const endDrag = (e) => { if (drag && e.pointerId === drag.id) drag = null; };
+  cropWrap.addEventListener("pointerup", endDrag);
+  cropWrap.addEventListener("pointercancel", endDrag);
+
+  cropBtn.addEventListener("click", startCrop);
+  aspectSel.addEventListener("change", fitAspect);
+  $("cropFullBtn").addEventListener("click", () => { aspectSel.value = "0"; box = { x: 0, y: 0, w: 1, h: 1 }; drawBox(); });
+  $("cropCancelBtn").addEventListener("click", () => endCrop(false));
+  $("cropApplyBtn").addEventListener("click", () => endCrop(true));
 
   function setMax(key, max) {
     CONTROLS[key].max = max;
@@ -357,7 +515,7 @@
 
   // ---------- Export ----------
   async function exportImage() {
-    if (!preview) return;
+    if (!preview || cropping) return;
     exportBtn.disabled = true;
     const fmt = formatSel.value;
     let full = null;
@@ -430,6 +588,7 @@
     dragDepth = 0;
     stage.classList.remove("dragging");
     const f = e.dataTransfer && e.dataTransfer.files[0];
+    if (f && cropping) endCrop(false);
     if (f) loadFile(f);
   });
 
@@ -442,6 +601,12 @@
 
   document.addEventListener("keydown", (e) => {
     const mod = e.ctrlKey || e.metaKey;
+    if (cropping) {
+      if (e.key === "Enter") { e.preventDefault(); endCrop(true); }
+      else if (e.key === "Escape") { e.preventDefault(); endCrop(false); }
+      return;
+    }
+    if (!mod && e.key.toLowerCase() === "c" && e.target.tagName !== "INPUT" && e.target.tagName !== "SELECT") { startCrop(); return; }
     if (mod && e.key.toLowerCase() === "o") { e.preventDefault(); fileInput.click(); }
     else if (mod && e.key.toLowerCase() === "s") { e.preventDefault(); exportImage(); }
     else if (e.code === "Space" && !e.repeat && e.target.tagName !== "SELECT") { e.preventDefault(); setOriginal(true); }
@@ -466,5 +631,5 @@
   }
 
   // Hook for automated tests.
-  window.__pixelator = { loadFile, state, setValue, exportImage };
+  window.__pixelator = { loadFile, state, setValue, exportImage, startCrop, endCrop, get box() { return box; }, set box(b) { box = b; drawBox(); } };
 })();

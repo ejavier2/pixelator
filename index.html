@@ -20,6 +20,7 @@
     <div class="brand"><img src="icons/favicon.png" alt="" width="24" height="24"><span>Pixelator</span></div>
     <div class="actions">
       <button id="openBtn" class="btn primary" title="Open image (Ctrl+O)">Open</button>
+      <button id="cropBtn" class="btn" title="Crop image (C)" disabled>Crop</button>
       <button id="compareBtn" class="btn" title="Hold to see the original (Space)" disabled>Compare</button>
       <button id="resetBtn" class="btn" title="Reset all adjustments" disabled>Reset</button>
       <select id="formatSel" class="btn" title="Export format">
@@ -41,6 +42,30 @@
       <canvas id="view" hidden></canvas>
       <div id="badge" class="badge" hidden>Original</div>
       <div id="info" class="info" hidden></div>
+      <div id="cropWrap" class="crop-wrap" hidden>
+        <canvas id="cropCanvas"></canvas>
+        <div class="crop-clip"><div id="cropShade" class="crop-shade"></div></div>
+        <div id="cropBox" class="crop-box">
+          <span class="grid"></span>
+          <i data-h="nw"></i><i data-h="n"></i><i data-h="ne"></i><i data-h="e"></i>
+          <i data-h="se"></i><i data-h="s"></i><i data-h="sw"></i><i data-h="w"></i>
+        </div>
+      </div>
+      <div id="cropBar" class="crop-bar" hidden>
+        <select id="aspectSel" class="btn" title="Aspect ratio">
+          <option value="0">Free</option>
+          <option value="1">1:1</option>
+          <option value="1.3333333">4:3</option>
+          <option value="0.75">3:4</option>
+          <option value="1.7777778">16:9</option>
+          <option value="0.5625">9:16</option>
+          <option value="orig">Original</option>
+        </select>
+        <span id="cropSize" class="crop-size"></span>
+        <button id="cropFullBtn" class="btn" title="Select the whole image">Full</button>
+        <button id="cropCancelBtn" class="btn" title="Cancel (Esc)">Cancel</button>
+        <button id="cropApplyBtn" class="btn primary" title="Apply crop (Enter)">Apply</button>
+      </div>
     </section>
 
     <aside id="panel" class="panel">
