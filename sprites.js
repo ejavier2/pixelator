@@ -9,6 +9,11 @@
 
   // ---------- Static data ----------
   const PROVIDERS = {
+    local: {
+      label: "My PC (free, local AI)",
+      models: ["flux2-klein-4b"],
+      local: true,
+    },
     gemini: {
       label: "Google Gemini",
       models: ["gemini-nano-banana-2.1", "gemini-3.1-flash-image", "gemini-3.1-flash-lite-image", "gemini-3-pro-image", "gemini-2.5-flash-image"],
@@ -22,6 +27,7 @@
   };
   // Rough USD per image at ~1K. Only for the estimate shown before you generate.
   const PRICE = {
+    "flux2-klein-4b": 0,
     "gemini-nano-banana-2.1": 0.034, "gemini-nano-banana-3": 0.034, "gemini-3.1-flash-image": 0.067,
     "gemini-3.1-flash-lite-image": 0.034, "gemini-3-pro-image": 0.134, "gemini-2.5-flash-image": 0.039,
     "gpt-image-2": 0.04, "gpt-image-1.5": 0.04, "gpt-image-1": 0.04, "gpt-image-1-mini": 0.015,
@@ -82,7 +88,9 @@
   // ---------- State ----------
   const LS = "pixelator.sprites.";
   const S = {
-    provider: localStorage.getItem(LS + "provider") || "gemini",
+    provider: PROVIDERS[localStorage.getItem(LS + "provider")] ? localStorage.getItem(LS + "provider") : "local",
+    localUrl: localStorage.getItem(LS + "localUrl") || "http://127.0.0.1:1234",
+    localOk: false,
     keys: JSON.parse(localStorage.getItem(LS + "keys") || "{}"),
     models: JSON.parse(localStorage.getItem(LS + "models") || "{}"),
     char: newChar(),
@@ -147,7 +155,7 @@
     <div id="spEmpty" class="sp-empty">
       <h3>Sprite Studio</h3>
       <ol>
-        <li>Add your AI key in <strong>AI provider</strong> (stays on this device).</li>
+        <li>In <strong>AI provider</strong>, use <strong>My PC</strong> (free, after a one-time install) or paste a cloud key.</li>
         <li>Describe a character, monster or animal and pick a view.</li>
         <li><strong>Generate base</strong>, then pick the best one.</li>
         <li>Pick an animation, directions and frames, then <strong>Generate animation</strong>.</li>
@@ -166,16 +174,23 @@
       </div>
       <div id="spRows" class="sp-rows"></div>
     </div>
-    <div id="spBusy" class="sp-busy" hidden><span class="spin"></span><span id="spBusyText">Working…</span></div>
+    <div id="spBusy" class="sp-busy" hidden><span class="spin"></span><span id="spBusyText">Working…</span><span id="spElapsed" class="sp-muted"></span></div>
   </section>
 
   <aside class="panel sp-panel">
     <details class="group" id="spProviderGroup">
       <summary><h2>AI provider</h2><span id="spKeyState" class="sp-pill"></span></summary>
       <label class="sp-field">Provider<select id="spProvider" class="btn">${opt(PROVIDERS, S.provider)}</select></label>
-      <label class="sp-field">API key<input id="spKey" type="password" autocomplete="off" placeholder="Paste your key"></label>
-      <label class="sp-field">Model<input id="spModel" list="spModelList"><datalist id="spModelList"></datalist></label>
-      <p class="hint">The key is saved only in this browser and sent only to the provider. <a id="spKeyLink" target="_blank" rel="noopener">Get a key</a></p>
+      <div class="sp-local-only">
+        <label class="sp-field">Local server<input id="spUrl" spellcheck="false"></label>
+        <div class="sp-btnrow"><button id="spTestBtn" class="btn small">Check connection</button><span id="spLocalState" class="sp-muted"></span></div>
+        <p class="hint">Runs FLUX.2 klein on your own computer: free, private, no key. First install it once with <strong>local-ai/Install.bat</strong> from the Pixelator repo, then open <strong>Start Sprite AI</strong> on your desktop before generating. Slower than the cloud: roughly 1–2 minutes per image on a laptop or handheld GPU.</p>
+      </div>
+      <div class="sp-cloud-only">
+        <label class="sp-field">API key<input id="spKey" type="password" autocomplete="off" placeholder="Paste your key"></label>
+        <label class="sp-field">Model<input id="spModel" list="spModelList"><datalist id="spModelList"></datalist></label>
+        <p class="hint">Paid per image by the provider. The key is saved only in this browser and sent only to the provider. <a id="spKeyLink" target="_blank" rel="noopener">Get a key</a></p>
+      </div>
     </details>
 
     <div class="group">
@@ -286,10 +301,19 @@
   function syncProvider() {
     const p = PROVIDERS[S.provider];
     els.provider.value = S.provider;
+    app.classList.toggle("local", !!p.local);
+    $("spUrl").value = S.localUrl;
+    if (p.local) {
+      els.keyState.textContent = S.localOk ? "Connected" : "Not running";
+      els.keyState.classList.toggle("ok", S.localOk);
+      if (!S.localOk && $("spLocalState").textContent) $("spProviderGroup").open = true;
+      updateCosts();
+      return;
+    }
     els.key.value = S.keys[S.provider] || "";
     els.model.value = curModel();
     els.modelList.innerHTML = p.models.map((m) => `<option value="${m}">`).join("");
-    els.keyLink.href = p.keyUrl;
+    els.keyLink.href = p.keyUrl || "#";
     const has = !!S.keys[S.provider];
     els.keyState.textContent = has ? "Ready" : "No key";
     els.keyState.classList.toggle("ok", has);
@@ -298,6 +322,26 @@
   }
   els.provider.addEventListener("change", () => { S.provider = els.provider.value; localStorage.setItem(LS + "provider", S.provider); syncProvider(); });
   els.key.addEventListener("change", () => { S.keys[S.provider] = els.key.value.trim(); localStorage.setItem(LS + "keys", JSON.stringify(S.keys)); syncProvider(); });
+  $("spUrl").addEventListener("change", () => { S.localUrl = $("spUrl").value.trim().replace(/\/+$/, "") || "http://127.0.0.1:1234"; localStorage.setItem(LS + "localUrl", S.localUrl); checkLocal(); });
+  $("spTestBtn").addEventListener("click", () => checkLocal(true));
+  async function checkLocal(verbose) {
+    const st = $("spLocalState");
+    st.textContent = "Checking…";
+    try {
+      const ctl = new AbortController();
+      const t = setTimeout(() => ctl.abort(), 4000);
+      const r = await fetch(S.localUrl + "/v1/models", { signal: ctl.signal, cache: "no-store" });
+      clearTimeout(t);
+      S.localOk = r.ok;
+      st.textContent = r.ok ? "Connected ✓" : "Server answered " + r.status;
+    } catch (e) {
+      S.localOk = false;
+      st.textContent = "Not running. Open Start Sprite AI first.";
+    }
+    if (verbose && !S.localOk) toast("Local AI isn't running. Open \"Start Sprite AI\" on your PC, wait for it to load, then try again.", 6000);
+    syncProvider();
+    return S.localOk;
+  }
   els.model.addEventListener("change", () => { S.models[S.provider] = els.model.value.trim(); localStorage.setItem(LS + "models", JSON.stringify(S.models)); syncProvider(); });
 
   // ---------- Character UI ----------
@@ -343,7 +387,8 @@
   }
   function updateCosts() {
     const price = PRICE[curModel()];
-    const fmt = (n) => (price ? `≈ $${(n * price).toFixed(2)}` : "price unknown for this model");
+    const local = PROVIDERS[S.provider].local;
+    const fmt = (n) => (local ? `free · about ${n}–${n * 2} min on your PC` : price ? `≈ $${(n * price).toFixed(2)}` : "price unknown for this model");
     const nb = +$("spVariants").value;
     $("spBaseCost").textContent = `${nb} image call${nb > 1 ? "s" : ""} · ${fmt(nb)}`;
     const calls = plannedDirs().filter((d) => !d.mirror).length;
@@ -393,6 +438,7 @@
 
   // ---------- AI calls ----------
   async function generateImage(prompt, refDataURL, aspect) {
+    if (PROVIDERS[S.provider].local) return localImage(prompt, refDataURL, aspect);
     const key = S.keys[S.provider];
     if (!key) { $("spProviderGroup").open = true; throw new Error("Add your API key in AI provider first."); }
     const model = curModel();
@@ -434,6 +480,55 @@
     return null;
   }
 
+  // Local stable-diffusion.cpp server (sd-server), OpenAI-compatible endpoints.
+  function localSize(aspect) {
+    const [a, b] = (aspect || "1:1").split(":").map(Number);
+    const area = 1024 * 768; // smaller than 1 MP keeps a handheld GPU at about a minute per image
+    let w = Math.sqrt(area * a / b), h = w * b / a;
+    const r64 = (v) => Math.max(256, Math.round(v / 64) * 64);
+    return `${r64(w)}x${r64(h)}`;
+  }
+  async function localImage(prompt, ref, aspect) {
+    const base = S.localUrl;
+    const size = localSize(aspect);
+    let res;
+    try {
+      if (ref) {
+        const fd = new FormData();
+        fd.append("prompt", prompt);
+        fd.append("size", size);
+        fd.append("n", "1");
+        fd.append("output_format", "png");
+        fd.append("image[]", await shrinkRef(ref, 768), "reference.png");
+        res = await fetch(base + "/v1/images/edits", { method: "POST", body: fd });
+      } else {
+        res = await fetch(base + "/v1/images/generations", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ prompt, size, n: 1, output_format: "png" }),
+        });
+      }
+    } catch (e) {
+      S.localOk = false; syncProvider();
+      throw new Error("Can't reach the local AI at " + base + ". Open \"Start Sprite AI\" on your PC and wait until it says it is listening.");
+    }
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(`Local AI error ${res.status}: ${(json.error && (json.error.message || json.error)) || res.statusText}`);
+    const img = findImage(json);
+    if (!img) throw new Error("The local AI returned no image.");
+    if (!S.localOk) { S.localOk = true; syncProvider(); }
+    return `data:image/png;base64,${img.data}`;
+  }
+  // References are sent at most ~768 px so the local model stays fast.
+  async function shrinkRef(url, max) {
+    const img = await loadImg(url);
+    const k = Math.min(1, max / Math.max(img.width, img.height));
+    const c = makeCanvas(img.width * k, img.height * k);
+    const g = c.getContext("2d");
+    g.imageSmoothingEnabled = false;
+    g.drawImage(img, 0, 0, c.width, c.height);
+    return canvasBlob(c);
+  }
+
   async function openaiImage(key, model, prompt, ref, aspect) {
     const [a, b] = (aspect || "1:1").split(":").map(Number);
     const size = a > b ? "1536x1024" : a < b ? "1024x1536" : "1024x1024";
@@ -464,9 +559,15 @@
   }
 
   // ---------- Busy indicator ----------
+  let busyStart = 0, busyTimer = null;
   function busy(on, text) {
     S.busy = Math.max(0, S.busy + (on ? 1 : -1));
     $("spBusy").hidden = S.busy === 0;
+    if (S.busy && !busyTimer) {
+      busyStart = Date.now();
+      busyTimer = setInterval(() => { const s = Math.round((Date.now() - busyStart) / 1000); $("spElapsed").textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; }, 1000);
+      $("spElapsed").textContent = "0:00";
+    } else if (!S.busy && busyTimer) { clearInterval(busyTimer); busyTimer = null; }
     if (text) $("spBusyText").textContent = text;
     ["spGenBase", "spUploadBase", "spImportSheet"].forEach((id) => ($(id).disabled = S.busy > 0));
     updateCosts();
@@ -481,7 +582,15 @@
     busy(true, `Generating ${n} base option${n > 1 ? "s" : ""}…`);
     try {
       const prompt = basePrompt();
-      const results = await Promise.allSettled(Array.from({ length: n }, () => generateImage(prompt, null, "1:1")));
+      const results = [];
+      if (PROVIDERS[S.provider].local) {
+        // One at a time on a local GPU.
+        for (let i = 0; i < n; i++) {
+          $("spBusyText").textContent = `Generating base ${i + 1} / ${n} on your PC…`;
+          try { results.push({ status: "fulfilled", value: await generateImage(prompt, null, "1:1") }); }
+          catch (e) { results.push({ status: "rejected", reason: e }); if (/reach/.test(e.message)) break; }
+        }
+      } else results.push(...(await Promise.allSettled(Array.from({ length: n }, () => generateImage(prompt, null, "1:1")))));
       const ok = results.filter((r) => r.status === "fulfilled").map((r) => r.value);
       if (!ok.length) throw results[0].reason;
       const start = S.char.baseCandidates.length;
@@ -571,7 +680,7 @@
     let done = 0;
     busy(true, `Generating ${anim.name}: 0 / ${targets.length} directions…`);
     const errors = [];
-    await pool(targets, 3, async (d) => {
+    await pool(targets, PROVIDERS[S.provider].local ? 1 : 3, async (d) => {
       try {
         d.raw = await generateImage(animPrompt(anim.key, anim.frames, d.dir, anim.notes, layout), ref, layout.ar);
         d.layout = layout;
@@ -1482,6 +1591,7 @@
 
   // ---------- Init ----------
   syncProvider();
+  if (PROVIDERS[S.provider].local) checkLocal();
   syncCharUI();
   renderAll();
   refreshLibrary();

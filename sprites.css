@@ -86,3 +86,6 @@
   .layout.sp .sp-panel { width: 100%; border-left: 0; border-top: 1px solid var(--line); overflow: visible; }
   .sp-busy { position: fixed; top: 70px; }
 }
+.sp-panel .sp-local-only { display: none; }
+.sp.local .sp-panel .sp-local-only { display: block; }
+.sp.local .sp-panel .sp-cloud-only { display: none; }
