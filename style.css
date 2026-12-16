@@ -210,8 +210,9 @@ input[type=color] { width: 44px; height: 28px; border: 1px solid var(--line); bo
 @media (max-width: 760px) {
   .brand { display: none; }
   .topbar { justify-content: center; }
-  .actions { flex-wrap: nowrap; gap: 4px; }
-  .actions .btn { padding: 8px 8px; font-size: 13px; }
+  .actions { flex-wrap: nowrap; gap: 3px; }
+  .topbar { padding-left: 6px; padding-right: 6px; }
+  .actions .btn { padding: 8px 6px; font-size: 12px; }
   .crop-bar { flex-wrap: nowrap; bottom: 8px; padding: 4px; gap: 4px; }
   .crop-bar .btn { padding: 7px 9px; font-size: 13px; }
   .crop-size { display: none; }

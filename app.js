@@ -333,7 +333,7 @@
       dropHint.hidden = true;
       canvas.hidden = false;
       info.hidden = false;
-      [cropBtn, compareBtn, resetBtn, exportBtn].forEach((b) => (b.disabled = false));
+      [cropBtn, compareBtn, resetBtn, clearBtn, exportBtn].forEach((b) => (b.disabled = false));
     } catch (err) {
       console.error(err);
       toast("Couldn't open that image.");
@@ -390,7 +390,7 @@
     canvas.hidden = true; info.hidden = true;
     cropWrap.hidden = false; cropBar.hidden = false;
     stage.classList.add("cropping");
-    [cropBtn, compareBtn, resetBtn, exportBtn].forEach((b) => (b.disabled = true));
+    [cropBtn, compareBtn, resetBtn, clearBtn, exportBtn].forEach((b) => (b.disabled = true));
     drawBox();
   }
 
@@ -400,7 +400,7 @@
     cropWrap.hidden = true; cropBar.hidden = true;
     stage.classList.remove("cropping");
     canvas.hidden = false; info.hidden = false;
-    [cropBtn, compareBtn, resetBtn, exportBtn].forEach((b) => (b.disabled = false));
+    [cropBtn, compareBtn, resetBtn, clearBtn, exportBtn].forEach((b) => (b.disabled = false));
     if (apply) {
       crop = { ...box };
       applyWorkingImage();
@@ -512,6 +512,27 @@
     inputs[key].input.max = max;
     if (state[key] > max) setValue(key, max);
   }
+
+  // ---------- Clear ----------
+  const clearBtn = $("clearBtn");
+  function clearImage() {
+    if (!originalCanvas) return;
+    if (cropping) endCrop(false);
+    freeTarget(preview);
+    preview = null;
+    fullCanvas = originalCanvas = null;
+    crop = { x: 0, y: 0, w: 1, h: 1 };
+    for (const k in CONTROLS) { state[k] = CONTROLS[k].value; updateLabel(k); }
+    aspectSel.value = "0";
+    showOriginal = false;
+    badge.hidden = true;
+    canvas.width = 1; canvas.height = 1;
+    canvas.hidden = true; info.hidden = true;
+    dropHint.hidden = false;
+    [cropBtn, compareBtn, resetBtn, clearBtn, exportBtn].forEach((b) => (b.disabled = true));
+    toast("Cleared");
+  }
+  clearBtn.addEventListener("click", clearImage);
 
   // ---------- Export ----------
   async function exportImage() {
